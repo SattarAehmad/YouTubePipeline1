@@ -1,0 +1,51 @@
+name: Daily YouTube AI Pipeline
+
+on:
+  schedule:
+    - cron: "30 0 * * *" # 06:00 AM IST daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run pipeline
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NEMOTRON_MODEL: ${{ vars.NEMOTRON_MODEL }}
+          YOUTUBE_TOKEN_JSON: ${{ secrets.YOUTUBE_TOKEN_JSON }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+          TOPIC_SEED: ${{ vars.TOPIC_SEED }}
+          STYLE_SKILL: ${{ vars.STYLE_SKILL }}
+          AUTO_UPLOAD: ${{ vars.AUTO_UPLOAD }}
+          YT_PRIVACY_STATUS: ${{ vars.YT_PRIVACY_STATUS }}
+        run: python main.py
+
+      - name: Upload generated video artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-short
+          path: output/
+          if-no-files-found: ignore
