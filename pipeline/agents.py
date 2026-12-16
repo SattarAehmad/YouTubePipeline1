@@ -1,6 +1,7 @@
+
 import json
 import os
-from openai import OpenAI
+from openai import APIConnectionError, OpenAI
 
 
 def _extract_json(text: str) -> dict:
@@ -17,18 +18,29 @@ def _extract_json(text: str) -> dict:
     return json.loads(cleaned)
 
 
+def _call_chat(base_url: str, api_key: str, model: str, prompt: str) -> str:
+    client = OpenAI(
+        base_url=base_url,
+        api_key=api_key,
+        timeout=60.0,
+        max_retries=2,
+    )
+    response = client.chat.completions.create(
+        model=model,
+        max_tokens=1500,
+        temperature=0.7,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return response.choices[0].message.content or ""
+
+
 def generate_video_package(topic_seed: str, style_skill: str) -> dict:
     api_key = os.environ.get("NVIDIA_API_KEY") or os.environ.get("NIM_API_KEY")
     if not api_key:
         raise RuntimeError("NVIDIA_API_KEY is missing in environment variables.")
 
-    base_url = os.environ.get("NVIDIA_BASE_URL", "[https://integrate.api.nvidia.com/v1](https://integrate.api.nvidia.com/v1)")
+    primary_url = os.environ.get("NVIDIA_BASE_URL", "[https://integrate.api.nvidia.com/v1](https://integrate.api.nvidia.com/v1)")
     model = os.environ.get("NEMOTRON_MODEL", "nvidia/nemotron-3-super-120b-a12b")
-
-    client = OpenAI(
-        base_url=base_url,
-        api_key=api_key,
-    )
 
     prompt = f"""
 You are a multi-agent YouTube Shorts production system.
@@ -54,14 +66,20 @@ Return strictly this JSON structure:
 }}
 """
 
-    response = client.chat.completions.create(
-        model=model,
-        max_tokens=1500,
-        temperature=0.7,
-        messages=[{"role": "user", "content": prompt}],
-    )
+    try:
+        content = _call_chat(primary_url, api_key, model, prompt)
+    except APIConnectionError as first_err:
+        fallback_url = "[https://api.nvidia.com/v1](https://api.nvidia.com/v1)"
+        if primary_url.rstrip("/") != fallback_url:
+            try:
+                content = _call_chat(fallback_url, api_key, model, prompt)
+            except APIConnectionError as second_err:
+                raise RuntimeError(
+                    f"Connection error on both {primary_url} ({first_err}) and {fallback_url} ({second_err})"
+                ) from second_err
+        else:
+            raise RuntimeError(f"Connection error on {primary_url}: {first_err}") from first_err
 
-    content = response.choices[0].message.content or ""
     data = _extract_json(content)
 
     if not isinstance(data.get("scenes"), list) or not data["scenes"]:
